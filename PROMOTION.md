@@ -2,7 +2,7 @@
 
 ストア審査通過後にそのまま使える告知文と記事構成です。
 
-- **Chrome Web Store URL**: `https://chromewebstore.google.com/detail/olhecjlhnjdpdbfieddmcckhniklia`
+- **Chrome Web Store URL**: `https://chromewebstore.google.com/detail/olhecjhlhnjdpdbfieddmcckhnlkliia`
 - **公式サイト（LP）URL**: `https://fk7ryu.github.io/amazon-invoice-pro-jp/`
 
 ---
@@ -19,7 +19,7 @@
 ✅ 注文一覧CSVも同時出力
 
 月10件まで無料でお試しできます👇
-https://chromewebstore.google.com/detail/olhecjlhnjdpdbfieddmcckhniklia
+https://chromewebstore.google.com/detail/olhecjhlhnjdpdbfieddmcckhnlkliia
 ```
 
 ### パターンB：個人開発ストーリー向け

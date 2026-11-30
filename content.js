@@ -483,7 +483,7 @@
           display:none; margin-top:8px; padding:6px 8px; background:#f8fafc; border:1px solid #e2e8f0;
           border-radius:4px; font-size:11px; text-align:center; color:#475569;
         ">
-          役に立ったら <a href="https://chromewebstore.google.com/detail/olhecjlhnjdpdbfieddmcckhniklia/reviews" target="_blank" rel="noopener" style="color:#b45309; font-weight:bold; text-decoration:none;">★ストアでレビューを書く</a> と励みになります！
+          役に立ったら <a href="https://chromewebstore.google.com/detail/olhecjhlhnjdpdbfieddmcckhnlkliia/reviews" target="_blank" rel="noopener" style="color:#b45309; font-weight:bold; text-decoration:none;">★ストアでレビューを書く</a> と励みになります！
         </div>
       </div>
     `;

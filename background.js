@@ -435,7 +435,7 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
             break;
           }
           console.warn(`[直接PDF失敗→印刷ページへフォールバック] ${item.orderId}:`, err.message);
-          item.url = `https://www.amazon.co.jp/gp/css/summary/print.html?ie=UTF8&orderID=${item.orderId}`;
+          item.url = item.printUrl || `https://www.amazon.co.jp/gp/css/summary/print.html?ie=UTF8&orderID=${item.orderId}`;
           item.isDirectPdf = false;
           if (!workerTab) {
             workerTab = await chrome.tabs.create({ url: 'about:blank', active: false });
