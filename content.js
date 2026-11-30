@@ -194,12 +194,16 @@
       if (!dragging) return;
       dragging = false;
       document.body.style.userSelect = '';
-      chrome.storage.local.set({
-        panelPos: {
-          top: parseInt(panel.style.top, 10) || 64,
-          left: parseInt(panel.style.left, 10) || 16
-        }
-      });
+      if (isContextValid()) {
+        try {
+          chrome.storage.local.set({
+            panelPos: {
+              top: parseInt(panel.style.top, 10) || 64,
+              left: parseInt(panel.style.left, 10) || 16
+            }
+          });
+        } catch (_) {}
+      }
     });
   }
 
@@ -556,11 +560,17 @@
     });
 
     document.getElementById('amz-clear-history-btn').addEventListener('click', () => {
+      if (!isContextValid()) {
+        handleInvalidContext();
+        return;
+      }
       if (confirm('取得済みの注文履歴記録をリセットしますか？')) {
-        chrome.storage.local.set({ downloadedOrderIds: [] }, () => {
-          document.getElementById('amz-history-count').textContent = '0';
-          updateStatus('取得済み履歴をリセットしました');
-        });
+        try {
+          chrome.storage.local.set({ downloadedOrderIds: [] }, () => {
+            document.getElementById('amz-history-count').textContent = '0';
+            updateStatus('取得済み履歴をリセットしました');
+          });
+        } catch (_) {}
       }
     });
 
@@ -597,11 +607,15 @@
     document.getElementById('amz-cancel-btn').addEventListener('click', cancelBatchProcess);
     document.getElementById('amz-retry-btn').addEventListener('click', retryFailedItems);
 
-    chrome.storage.onChanged.addListener((changes) => {
-      if (changes.devProMode || changes.monthlyUsage) {
-        fetchLicenseStatus().then(renderLicenseUI);
-      }
-    });
+    if (isContextValid()) {
+      try {
+        chrome.storage.onChanged.addListener((changes) => {
+          if (changes.devProMode || changes.monthlyUsage) {
+            fetchLicenseStatus().then(renderLicenseUI);
+          }
+        });
+      } catch (_) {}
+    }
   }
 
   // カード内の直接PDFリンクまたはポップオーバーURLを同期取得
@@ -629,6 +643,27 @@
     return { directPdfUrl: null, popoverUrl: null };
   }
 
+  // 現在のUI設定（原本PDF優先・ファイル名テンプレート）を注文アイテムに適用
+  function applyCurrentItemSettings(item, preferInvoicePdf, filenameTemplate) {
+    const printUrl =
+      item.printUrl || `https://www.amazon.co.jp/gp/css/summary/print.html?ie=UTF8&orderID=${item.orderId}`;
+    const directPdfUrl = item.directPdfUrl || null;
+    const rawPopoverUrl = item.rawPopoverUrl !== undefined ? item.rawPopoverUrl : (item.popoverUrl || null);
+
+    const useDirect = Boolean(preferInvoicePdf && directPdfUrl);
+    const updated = {
+      ...item,
+      printUrl,
+      directPdfUrl,
+      rawPopoverUrl,
+      url: useDirect ? directPdfUrl : printUrl,
+      isDirectPdf: useDirect,
+      popoverUrl: preferInvoicePdf && !useDirect ? rawPopoverUrl : null
+    };
+    updated.filename = buildFilename(filenameTemplate, updated);
+    return updated;
+  }
+
   // Amazon個人・Amazon Business 両対応の注文カード抽出
   function extractOrdersFromDoc(doc, { preferInvoicePdf, filenameTemplate }) {
     let cards = doc.querySelectorAll(
@@ -648,7 +683,10 @@
       if (items.some((x) => x.orderId === orderId)) continue;
 
       const dateMatch = text.match(/(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日/);
-      const priceMatch = text.match(/[￥¥]\s*([0-9,]+)/);
+      // 「合計」ラベル直後の金額を優先し、見つからない場合のみ先頭の金額表記にフォールバック
+      const priceMatch =
+        text.match(/(?:合計|注文合計|総額)[\s\S]{0,40}?[￥¥]\s*([0-9,]+)/) ||
+        text.match(/[￥¥]\s*([0-9,]+)/);
 
       const dateStr = dateMatch
         ? `${dateMatch[1]}${dateMatch[2].padStart(2, '0')}${dateMatch[3].padStart(2, '0')}`
@@ -669,42 +707,31 @@
         }
       }
 
-      let url = `https://www.amazon.co.jp/gp/css/summary/print.html?ie=UTF8&orderID=${orderId}`;
-      let isDirectPdf = false;
-      let popoverUrl = null;
-
-      if (preferInvoicePdf) {
-        const refs = getInvoiceRefs(card);
-        if (refs.directPdfUrl) {
-          url = refs.directPdfUrl;
-          isDirectPdf = true;
-        } else if (refs.popoverUrl) {
-          popoverUrl = refs.popoverUrl;
-        }
+      const refs = getInvoiceRefs(card);
+      let printUrl = `https://www.amazon.co.jp/gp/css/summary/print.html?ie=UTF8&orderID=${orderId}`;
+      const directPrintLink = card.querySelector('a[href*="print.html"]');
+      const digitalLink = card.querySelector('a[href*="/gp/digital/your-account/order-summary.html"]');
+      if (directPrintLink) {
+        printUrl = new URL(directPrintLink.getAttribute('href'), 'https://www.amazon.co.jp').href;
+      } else if (digitalLink) {
+        printUrl = `https://www.amazon.co.jp/gp/digital/your-account/order-summary.html?ie=UTF8&orderID=${orderId}&print=1`;
       }
 
-      if (!isDirectPdf) {
-        const directPrintLink = card.querySelector('a[href*="print.html"]');
-        const digitalLink = card.querySelector('a[href*="/gp/digital/your-account/order-summary.html"]');
-        if (directPrintLink) {
-          url = new URL(directPrintLink.getAttribute('href'), 'https://www.amazon.co.jp').href;
-        } else if (digitalLink) {
-          url = `https://www.amazon.co.jp/gp/digital/your-account/order-summary.html?ie=UTF8&orderID=${orderId}&print=1`;
-        }
-      }
-
-      const baseItem = {
-        orderId,
-        url,
-        isDirectPdf,
-        popoverUrl,
-        date: dateStr,
-        dateIso,
-        priceNum,
-        priceStr,
-        title: itemTitle
-      };
-      baseItem.filename = buildFilename(filenameTemplate, baseItem);
+      const baseItem = applyCurrentItemSettings(
+        {
+          orderId,
+          printUrl,
+          directPdfUrl: refs.directPdfUrl,
+          rawPopoverUrl: refs.popoverUrl,
+          date: dateStr,
+          dateIso,
+          priceNum,
+          priceStr,
+          title: itemTitle
+        },
+        preferInvoicePdf,
+        filenameTemplate
+      );
 
       items.push(baseItem);
     }
@@ -825,18 +852,26 @@
           currentPage: state.currentPage + 1
         };
         updateStatus(`次ページへ移動中 (${state.currentPage}ページ目完了: ${state.items.length}件)...`, 0);
-        chrome.storage.local.set({ amzScanState: nextState }, () => {
-          setTimeout(() => {
-            if (!isCancelled) {
-              window.location.href = nextUrl;
-            }
-          }, 1000);
-        });
+        if (isContextValid()) {
+          try {
+            chrome.storage.local.set({ amzScanState: nextState }, () => {
+              setTimeout(() => {
+                if (!isCancelled) {
+                  window.location.href = nextUrl;
+                }
+              }, 1000);
+            });
+          } catch (_) {}
+        }
         return;
       }
 
       // スキャン完了
-      chrome.storage.local.remove('amzScanState');
+      if (isContextValid()) {
+        try {
+          chrome.storage.local.remove('amzScanState');
+        } catch (_) {}
+      }
       setRunningState(false);
 
       scannedItems = state.items;
@@ -852,7 +887,11 @@
       }
     } catch (err) {
       console.error('[Amazon領収書PDF] スキャンエラー:', err);
-      chrome.storage.local.remove('amzScanState');
+      if (isContextValid()) {
+        try {
+          chrome.storage.local.remove('amzScanState');
+        } catch (_) {}
+      }
       setRunningState(false);
       updateStatus(`エラー: ${err.message}`);
     }
@@ -941,6 +980,11 @@
       }
       targetItems = itemsToDownload.slice(0, license.remaining);
     }
+
+    // スキャン後に変更されたファイル名形式・インボイス原本優先設定を保存開始時に確実に反映
+    const currentTemplate = document.getElementById('amz-filename-tpl').value.trim() || DEFAULT_SETTINGS.filenameTemplate;
+    const currentPreferInvoice = document.getElementById('amz-prefer-invoice').checked;
+    targetItems = targetItems.map((it) => applyCurrentItemSettings(it, currentPreferInvoice, currentTemplate));
 
     lastFailedItems = [];
     document.getElementById('amz-retry-btn').style.display = 'none';

@@ -28,6 +28,15 @@ function getCurrentMonthKey() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
+// ローカルタイムゾーンでの今日の日付（YYYYMMDD）を取得
+function getLocalTodayStr() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}${m}${d}`;
+}
+
 // 月間利用回数を取得
 async function getMonthlyUsage() {
   const currentMonth = getCurrentMonthKey();
@@ -165,7 +174,7 @@ function notifyProgress(tabId, current, total, statusText, done = false, extra =
   });
 }
 
-// タブの読み込み完了を待機
+// タブの読み込み完了を待機（初期 about:blank の完了イベントを除外）
 function waitForTabComplete(tabId, timeoutMs = 20000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -174,7 +183,13 @@ function waitForTabComplete(tabId, timeoutMs = 20000) {
     }, timeoutMs);
 
     function listener(updatedTabId, changeInfo, tab) {
-      if (updatedTabId === tabId && changeInfo.status === 'complete') {
+      if (
+        updatedTabId === tabId &&
+        changeInfo.status === 'complete' &&
+        tab &&
+        tab.url &&
+        tab.url !== 'about:blank'
+      ) {
         clearTimeout(timer);
         chrome.tabs.onUpdated.removeListener(listener);
         resolve(tab);
@@ -240,15 +255,6 @@ function encodeUtf8BomBytes(text) {
 // UTF-8文字列（BOM付き）をBase64エンコード
 function encodeUtf8BomBase64(text) {
   return arrayBufferToBase64(encodeUtf8BomBytes(text).buffer);
-}
-
-// CSVフィールドのエスケープ
-function escapeCsv(val) {
-  const str = String(val ?? '');
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
 }
 
 // 取得済み注文IDをストレージに保存
@@ -486,15 +492,7 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       }
     }
 
-    // 無料プランの場合は月間利用件数を更新
-    if (!license.isPaid && successCount > 0) {
-      await incrementMonthlyUsage(successCount);
-    }
-
-    const historyCount = await recordDownloadedOrderIds(completedItems.map((it) => it.orderId));
-    const latestLicense = await getLicenseStatus();
-
-    const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const today = getLocalTodayStr();
 
     // Proプランのみ会計ソフト別CSV生成
     let csvInfo = null;
@@ -502,6 +500,7 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       csvInfo = buildFormattedCsv(completedItems, csvFormat, 'Amazon.co.jp');
     }
 
+    // ZIP出力（またはCSV単体出力）を先に完了させてから無料枠・取得済み履歴を記録する
     if (zipOutput && zipEntries.length > 0) {
       if (csvInfo) {
         zipEntries.push({
@@ -516,6 +515,14 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       const csvDataUrl = `data:text/csv;charset=utf-8;base64,${encodeUtf8BomBase64(csvInfo.csvText)}`;
       await downloadDataUrl(csvDataUrl, `Amazon領収書/${today}_Amazon領収書_${csvInfo.fileSuffix}.csv`);
     }
+
+    // 無料プランの場合は月間利用件数を更新
+    if (!license.isPaid && successCount > 0) {
+      await incrementMonthlyUsage(successCount);
+    }
+
+    const historyCount = await recordDownloadedOrderIds(completedItems.map((it) => it.orderId));
+    const latestLicense = await getLicenseStatus();
 
     const finalMsg = sessionExpiredMsg
       ? `${sessionExpiredMsg} (${successCount}件保存済み)`
