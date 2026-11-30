@@ -474,6 +474,13 @@
           display:none; width:100%; margin-top:6px; background:#fff3cd; color:#856404;
           border:1px solid #ffeeba; padding:6px 10px; border-radius:4px; font-weight:bold; cursor:pointer; font-size:11.5px;
         ">失敗した注文を再取得</button>
+
+        <div id="amz-review-banner" style="
+          display:none; margin-top:8px; padding:6px 8px; background:#f8fafc; border:1px solid #e2e8f0;
+          border-radius:4px; font-size:11px; text-align:center; color:#475569;
+        ">
+          役に立ったら <a href="https://chromewebstore.google.com/detail/olhecjlhnjdpdbfieddmcckhniklia/reviews" target="_blank" rel="noopener" style="color:#b45309; font-weight:bold; text-decoration:none;">★ストアでレビューを書く</a> と励みになります！
+        </div>
       </div>
     `;
 
@@ -981,6 +988,10 @@
       }
       if (done) {
         setRunningState(false);
+        if (statusText && statusText.includes('完了')) {
+          const reviewBanner = document.getElementById('amz-review-banner');
+          if (reviewBanner) reviewBanner.style.display = 'block';
+        }
         if (Array.isArray(failedItems) && failedItems.length > 0) {
           lastFailedItems = failedItems;
           const retryBtn = document.getElementById('amz-retry-btn');
