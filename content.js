@@ -112,8 +112,13 @@
     return new Promise((resolve) => {
       try {
         chrome.storage.local.get(['amzSettings', 'downloadedOrderIds', 'panelPos'], (res) => {
+          const rawSaved = (res && res.amzSettings) || {};
+          const mergedSettings = { ...DEFAULT_SETTINGS, ...rawSaved };
+          if (!rawSaved.outputMode && rawSaved.zipOutput) {
+            mergedSettings.outputMode = 'zip';
+          }
           resolve({
-            settings: { ...DEFAULT_SETTINGS, ...((res && res.amzSettings) || {}) },
+            settings: mergedSettings,
             downloadedOrderIds: res && Array.isArray(res.downloadedOrderIds) ? res.downloadedOrderIds : [],
             panelPos: (res && res.panelPos) || null
           });
@@ -681,7 +686,7 @@
     const items = [];
     for (const card of cards) {
       const text = card.innerText || card.textContent || '';
-      const orderIdMatch = text.match(/(\d{3}-\d{7}-\d{7})/);
+      const orderIdMatch = text.match(/\b([A-Z0-9]{3}-\d{7}-\d{7})\b/);
       if (!orderIdMatch) continue;
 
       const orderId = orderIdMatch[1];
