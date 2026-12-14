@@ -201,6 +201,9 @@ function waitForTabComplete(tabId, timeoutMs = 20000) {
   });
 }
 
+// Data URL の安全な上限閾値（Base64化後に Chrome の 2MiB Data URL 制限を超えない 1.2MB）
+const SAFE_DATA_URL_MAX_BYTES = 1200 * 1024;
+
 // Data URL を使ってファイルを保存
 function downloadDataUrl(dataUrl, filename) {
   return new Promise((resolve, reject) => {
@@ -222,9 +225,79 @@ function downloadDataUrl(dataUrl, filename) {
   });
 }
 
-// ArrayBuffer を Base64 文字列へ変換
-function arrayBufferToBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
+// 任意のサイズ（2MB超の大容量結合PDF・ZIP含む）の Uint8Array を安全にファイル保存
+async function downloadBinaryBytes(inputBytes, mimeType, filename) {
+  const bytes = inputBytes instanceof Uint8Array ? inputBytes : new Uint8Array(inputBytes);
+  if (bytes.byteLength <= SAFE_DATA_URL_MAX_BYTES) {
+    const dataUrl = `data:${mimeType};base64,${arrayBufferToBase64(bytes)}`;
+    return downloadDataUrl(dataUrl, filename);
+  }
+
+  // 1.2MB超の大容量データは拡張機能内ヘルパーページの Blob URL 経由で保存（2MB制限回避）
+  const token = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  const channel = new BroadcastChannel('invoice_blob_downloader');
+  let helperTab = null;
+
+  try {
+    return await new Promise((resolve, reject) => {
+      let payloadSent = false;
+      const timer = setTimeout(() => {
+        reject(new Error('大容量ファイルの保存処理がタイムアウトしました'));
+      }, 120000);
+
+      channel.onmessage = (event) => {
+        const msg = event.data;
+        if (!msg || msg.token !== token) return;
+        if (msg.type === 'READY' && !payloadSent) {
+          payloadSent = true;
+          channel.postMessage({
+            type: 'PAYLOAD',
+            token,
+            bytes,
+            mimeType,
+            filename
+          });
+        } else if (msg.type === 'RESULT') {
+          clearTimeout(timer);
+          if (msg.ok) {
+            resolve(msg.downloadId);
+          } else {
+            reject(new Error(msg.error || '大容量ファイルの保存に失敗しました'));
+          }
+        }
+      };
+
+      chrome.tabs
+        .create({
+          url: chrome.runtime.getURL(`downloader.html?token=${encodeURIComponent(token)}`),
+          active: false
+        })
+        .then((tab) => {
+          helperTab = tab;
+        })
+        .catch((err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+    });
+  } finally {
+    try {
+      channel.close();
+    } catch (_) {}
+    if (helperTab && helperTab.id) {
+      await chrome.tabs.remove(helperTab.id).catch(() => {});
+    }
+  }
+}
+
+// ArrayBuffer または Uint8Array をスライス境界を守って Base64 文字列へ変換
+function arrayBufferToBase64(input) {
+  const bytes =
+    input instanceof Uint8Array
+      ? input
+      : ArrayBuffer.isView(input)
+        ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+        : new Uint8Array(input);
   let binary = '';
   const chunkSize = 0x8000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -311,11 +384,11 @@ async function downloadDirectPdf(url, filename, returnBytes = false) {
     throw new Error('直接PDF以外のレスポンスが返されました');
   }
   const buffer = await res.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
   if (returnBytes) {
-    return new Uint8Array(buffer);
+    return bytes;
   }
-  const base64 = arrayBufferToBase64(buffer);
-  await downloadDataUrl(`data:application/pdf;base64,${base64}`, filename);
+  await downloadBinaryBytes(bytes, 'application/pdf', filename);
   return true;
 }
 
@@ -343,11 +416,11 @@ async function printTabToPdf(tabId, item, returnBytes = false) {
     marginRight: 0.4
   });
 
+  const bytes = base64ToUint8Array(pdfResult.data);
   if (returnBytes) {
-    return base64ToUint8Array(pdfResult.data);
+    return bytes;
   }
-  const pdfDataUrl = `data:application/pdf;base64,${pdfResult.data}`;
-  await downloadDataUrl(pdfDataUrl, item.filename);
+  await downloadBinaryBytes(bytes, 'application/pdf', item.filename);
   return true;
 }
 
@@ -368,6 +441,14 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
   const failedItems = [];
   const collectedEntries = [];
 
+  // ユーザーが誤ってデバッグバーを閉じた場合も状態を追跡できるよう関数直下で定義
+  const onWorkerDetach = (source) => {
+    if (workerTab && source.tabId === workerTab.id) {
+      debuggerAttached = false;
+    }
+  };
+  chrome.debugger.onDetach.addListener(onWorkerDetach);
+
   try {
     // サーバー側（background）でもライセンス・無料枠を厳密チェック
     const license = await getLicenseStatus();
@@ -386,16 +467,49 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
     const items = license.isPaid ? rawItems : rawItems.slice(0, license.remaining);
     const allowCsv = Boolean(exportCsv && license.isPaid);
 
-    const needsTabPrint = items.some((it) => !it.isDirectPdf);
-    if (needsTabPrint) {
+    const ensureWorkerTab = async (forceRecreate = false) => {
+      if (forceRecreate && workerTab) {
+        if (debuggerAttached) {
+          await chrome.debugger.detach({ tabId: workerTab.id }).catch(() => {});
+          debuggerAttached = false;
+        }
+        await chrome.tabs.remove(workerTab.id).catch(() => {});
+        workerTab = null;
+      }
+      if (workerTab) {
+        const exists = await chrome.tabs.get(workerTab.id).catch(() => null);
+        if (!exists) {
+          workerTab = null;
+          debuggerAttached = false;
+        } else if (!debuggerAttached) {
+          try {
+            await chrome.debugger.attach({ tabId: workerTab.id }, '1.3');
+            debuggerAttached = true;
+            await chrome.debugger.sendCommand({ tabId: workerTab.id }, 'Page.enable');
+            await chrome.debugger.sendCommand({ tabId: workerTab.id }, 'Page.addScriptToEvaluateOnNewDocument', {
+              source: 'window.print = function() {};'
+            });
+          } catch (_) {
+            await chrome.tabs.remove(workerTab.id).catch(() => {});
+            workerTab = null;
+            debuggerAttached = false;
+          }
+        }
+      }
+      if (workerTab) return;
+
       workerTab = await chrome.tabs.create({ url: 'about:blank', active: false });
       await chrome.debugger.attach({ tabId: workerTab.id }, '1.3');
       debuggerAttached = true;
-
       await chrome.debugger.sendCommand({ tabId: workerTab.id }, 'Page.enable');
       await chrome.debugger.sendCommand({ tabId: workerTab.id }, 'Page.addScriptToEvaluateOnNewDocument', {
         source: 'window.print = function() {};'
       });
+    };
+
+    const needsTabPrint = items.some((it) => !it.isDirectPdf);
+    if (needsTabPrint) {
+      await ensureWorkerTab();
     }
 
     let sessionExpiredMsg = null;
@@ -427,6 +541,7 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
           if (collectInMemory && result instanceof Uint8Array) {
             collectedEntries.push({
               name: item.filename.replace(/^Amazon領収書\//, ''),
+              fullFilename: item.filename,
               data: result
             });
           }
@@ -440,28 +555,21 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
           console.warn(`[直接PDF失敗→印刷ページへフォールバック] ${item.orderId}:`, err.message);
           item.url = item.printUrl || `https://www.amazon.co.jp/gp/css/summary/print.html?ie=UTF8&orderID=${item.orderId}`;
           item.isDirectPdf = false;
-          if (!workerTab) {
-            workerTab = await chrome.tabs.create({ url: 'about:blank', active: false });
-            await chrome.debugger.attach({ tabId: workerTab.id }, '1.3');
-            debuggerAttached = true;
-            await chrome.debugger.sendCommand({ tabId: workerTab.id }, 'Page.enable');
-            await chrome.debugger.sendCommand({ tabId: workerTab.id }, 'Page.addScriptToEvaluateOnNewDocument', {
-              source: 'window.print = function() {};'
-            });
-          }
         }
       }
 
-      if (!saved && workerTab) {
+      if (!saved) {
         // 一時的なネットワークエラー等に備えて最大2回（初回＋リトライ1回）試行
         for (let attempt = 1; attempt <= 2; attempt++) {
           if (isCancelled) break;
           try {
+            await ensureWorkerTab(attempt > 1);
             const result = await printTabToPdf(workerTab.id, item, collectInMemory);
             if (result) {
               if (collectInMemory && result instanceof Uint8Array) {
                 collectedEntries.push({
                   name: item.filename.replace(/^Amazon領収書\//, ''),
+                  fullFilename: item.filename,
                   data: result
                 });
               }
@@ -504,14 +612,31 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
     }
 
     // 結合PDF / ZIP出力 / CSV出力を先に完了させてから無料枠・取得済み履歴を記録する
+    let mergedSummaryText = '';
     if (mergePdfOutput && collectedEntries.length > 0) {
       notifyProgress(sourceTabId, items.length, items.length, 'PDFを1つのファイルに結合中...');
-      const mergedBytes = await mergePdfBuffers(collectedEntries);
-      const mergedDataUrl = `data:application/pdf;base64,${arrayBufferToBase64(mergedBytes.buffer)}`;
-      await downloadDataUrl(mergedDataUrl, `Amazon領収書/${today}_Amazon領収書まとめ.pdf`);
+      const { mergedBytes, mergedCount, unmergedEntries } = await mergePdfBuffers(collectedEntries);
+      if (mergedBytes) {
+        await downloadBinaryBytes(mergedBytes, 'application/pdf', `Amazon領収書/${today}_Amazon領収書まとめ.pdf`);
+      }
+      // 編集保護付き等で結合できなかったPDFは欠落防止のため個別PDFとしてフォールバック保存
+      for (const unmerged of unmergedEntries) {
+        const fallbackName = unmerged.fullFilename || `Amazon領収書/${unmerged.name}`;
+        await downloadBinaryBytes(unmerged.data, 'application/pdf', fallbackName);
+      }
+      if (unmergedEntries.length === 0) {
+        mergedSummaryText = `完了: ${mergedCount}件を1つのPDFに結合しました`;
+      } else if (mergedCount > 0) {
+        mergedSummaryText = `完了: ${mergedCount}件を結合PDF、${unmergedEntries.length}件(保護付きPDF)を個別保存しました`;
+      } else {
+        mergedSummaryText = `完了: 保護付きPDFのため${unmergedEntries.length}件を個別PDFで保存しました`;
+      }
       if (csvInfo) {
-        const csvDataUrl = `data:text/csv;charset=utf-8;base64,${encodeUtf8BomBase64(csvInfo.csvText)}`;
-        await downloadDataUrl(csvDataUrl, `Amazon領収書/${today}_Amazon領収書_${csvInfo.fileSuffix}.csv`);
+        await downloadBinaryBytes(
+          encodeUtf8BomBytes(csvInfo.csvText),
+          'text/csv;charset=utf-8',
+          `Amazon領収書/${today}_Amazon領収書_${csvInfo.fileSuffix}.csv`
+        );
       }
     } else if (zipOutput && collectedEntries.length > 0) {
       if (csvInfo) {
@@ -521,11 +646,13 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
         });
       }
       const zipBytes = buildZipArchive(collectedEntries);
-      const zipDataUrl = `data:application/zip;base64,${arrayBufferToBase64(zipBytes.buffer)}`;
-      await downloadDataUrl(zipDataUrl, `Amazon領収書/${today}_Amazon領収書まとめ.zip`);
+      await downloadBinaryBytes(zipBytes, 'application/zip', `Amazon領収書/${today}_Amazon領収書まとめ.zip`);
     } else if (csvInfo) {
-      const csvDataUrl = `data:text/csv;charset=utf-8;base64,${encodeUtf8BomBase64(csvInfo.csvText)}`;
-      await downloadDataUrl(csvDataUrl, `Amazon領収書/${today}_Amazon領収書_${csvInfo.fileSuffix}.csv`);
+      await downloadBinaryBytes(
+        encodeUtf8BomBytes(csvInfo.csvText),
+        'text/csv;charset=utf-8',
+        `Amazon領収書/${today}_Amazon領収書_${csvInfo.fileSuffix}.csv`
+      );
     }
 
     // 無料プランの場合は月間利用件数を更新
@@ -542,8 +669,8 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
         ? `中止しました (${successCount}/${items.length}件 保存済み)`
         : failedItems.length > 0
           ? `完了: ${successCount}/${items.length}件保存（失敗: ${failedItems.length}件）`
-          : mergePdfOutput
-            ? `完了: ${successCount}件を1つのPDFに結合しました`
+          : mergePdfOutput && mergedSummaryText
+            ? mergedSummaryText
             : zipOutput
               ? `完了: ${successCount}件を1つのZIPにまとめました`
               : `完了: ${successCount}/${items.length}件のPDFを保存しました`;
@@ -564,6 +691,7 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
     console.error('[Amazon領収書PDF] 致命的エラー:', err);
     notifyProgress(sourceTabId, 0, rawItems.length, `エラー: ${err.message}`, true);
   } finally {
+    chrome.debugger.onDetach.removeListener(onWorkerDetach);
     if (debuggerAttached && workerTab) {
       try {
         await chrome.debugger.detach({ tabId: workerTab.id });
