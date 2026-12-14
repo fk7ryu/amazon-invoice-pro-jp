@@ -11,6 +11,7 @@
     dateTo: '',
     filenameTemplate: '{date}_{price}_Amazon_{orderId}',
     preferInvoicePdf: true,
+    outputMode: 'individual',
     zipOutput: false,
     skipDownloaded: false,
     exportCsv: true,
@@ -409,10 +410,12 @@
               <span>適格請求書(PDF原本)があれば優先取得</span>
             </label>
 
-            <label style="display:flex; align-items:center; gap:6px; margin-bottom:6px; font-size:11.5px; cursor:pointer;">
-              <input type="checkbox" id="amz-zip-output" />
-              <span>PDF・CSVを1つのZIPにまとめて保存</span>
-            </label>
+            <label style="display:block; margin-bottom:3px; color:#444; font-size:11px;">保存形式</label>
+            <select id="amz-output-mode" style="width:100%; padding:4px; border:1px solid #ccc; border-radius:4px; font-size:11.5px; margin-bottom:6px;">
+              <option value="individual">個別PDFで保存（標準）</option>
+              <option value="merged_pdf">1つのPDFファイルに結合して保存</option>
+              <option value="zip">1つのZIPファイルにまとめて保存</option>
+            </select>
 
             <label style="display:flex; align-items:center; gap:6px; margin-bottom:6px; font-size:11.5px; cursor:pointer;">
               <input type="checkbox" id="amz-skip-downloaded" />
@@ -496,7 +499,8 @@
     document.getElementById('amz-date-to').value = settings.dateTo;
     document.getElementById('amz-filename-tpl').value = settings.filenameTemplate;
     document.getElementById('amz-prefer-invoice').checked = settings.preferInvoicePdf;
-    document.getElementById('amz-zip-output').checked = Boolean(settings.zipOutput);
+    const resolvedOutputMode = settings.outputMode || (settings.zipOutput ? 'zip' : 'individual');
+    document.getElementById('amz-output-mode').value = resolvedOutputMode;
     document.getElementById('amz-skip-downloaded').checked = settings.skipDownloaded;
     document.getElementById('amz-export-csv').checked = settings.exportCsv;
     document.getElementById('amz-csv-format').value = settings.csvFormat || 'standard';
@@ -516,7 +520,8 @@
         dateTo: document.getElementById('amz-date-to').value,
         filenameTemplate: tplEl.value.trim() || DEFAULT_SETTINGS.filenameTemplate,
         preferInvoicePdf: document.getElementById('amz-prefer-invoice').checked,
-        zipOutput: document.getElementById('amz-zip-output').checked,
+        outputMode: document.getElementById('amz-output-mode').value,
+        zipOutput: document.getElementById('amz-output-mode').value === 'zip',
         skipDownloaded: document.getElementById('amz-skip-downloaded').checked,
         exportCsv: document.getElementById('amz-export-csv').checked,
         csvFormat: document.getElementById('amz-csv-format').value
@@ -541,7 +546,7 @@
       'amz-date-to',
       'amz-filename-tpl',
       'amz-prefer-invoice',
-      'amz-zip-output',
+      'amz-output-mode',
       'amz-skip-downloaded',
       'amz-export-csv',
       'amz-csv-format'
@@ -994,11 +999,13 @@
 
     const exportCsv = license.isPaid && document.getElementById('amz-export-csv').checked;
     const csvFormat = document.getElementById('amz-csv-format').value || 'standard';
-    const zipOutput = document.getElementById('amz-zip-output').checked;
+    const outputMode = document.getElementById('amz-output-mode').value || 'individual';
+    const zipOutput = outputMode === 'zip';
+    const mergePdfOutput = outputMode === 'merged_pdf';
     try {
       chrome.runtime.sendMessage({
         action: 'START_DOWNLOAD',
-        payload: { items: targetItems, exportCsv, csvFormat, zipOutput }
+        payload: { items: targetItems, exportCsv, csvFormat, zipOutput, mergePdfOutput, outputMode }
       });
     } catch (_) {
       setRunningState(false);

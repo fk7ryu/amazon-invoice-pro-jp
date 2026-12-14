@@ -1,4 +1,4 @@
-importScripts('ExtPay.js', 'zip_builder.js', 'csv_formatter.js');
+importScripts('ExtPay.js', 'zip_builder.js', 'csv_formatter.js', 'pdf-lib.min.js', 'pdf_merger.js');
 
 // ExtensionPayで発行した拡張機能ID（スラッグ）を設定してください
 const EXTPAY_EXTENSION_ID = 'amazon-invoice-pro-jp';
@@ -149,10 +149,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === 'START_DOWNLOAD') {
     if (isRunning) return;
     const sourceTabId = sender.tab ? sender.tab.id : null;
-    const { items, exportCsv, csvFormat, zipOutput } = message.payload;
+    const { items, exportCsv, csvFormat, zipOutput, mergePdfOutput } = message.payload;
     processPdfQueue(items, exportCsv, sourceTabId, {
       csvFormat: csvFormat || 'standard',
-      zipOutput: Boolean(zipOutput)
+      zipOutput: Boolean(zipOutput),
+      mergePdfOutput: Boolean(mergePdfOutput)
     });
   } else if (message.action === 'CANCEL_DOWNLOAD') {
     isCancelled = true;
@@ -354,6 +355,8 @@ async function printTabToPdf(tabId, item, returnBytes = false) {
 async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
   const csvFormat = options.csvFormat || 'standard';
   const zipOutput = Boolean(options.zipOutput);
+  const mergePdfOutput = Boolean(options.mergePdfOutput);
+  const collectInMemory = zipOutput || mergePdfOutput;
 
   isRunning = true;
   isCancelled = false;
@@ -363,7 +366,7 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
   let successCount = 0;
   const completedItems = [];
   const failedItems = [];
-  const zipEntries = [];
+  const collectedEntries = [];
 
   try {
     // サーバー側（background）でもライセンス・無料枠を厳密チェック
@@ -420,9 +423,9 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
 
       if (item.isDirectPdf) {
         try {
-          const result = await downloadDirectPdf(item.url, item.filename, zipOutput);
-          if (zipOutput && result instanceof Uint8Array) {
-            zipEntries.push({
+          const result = await downloadDirectPdf(item.url, item.filename, collectInMemory);
+          if (collectInMemory && result instanceof Uint8Array) {
+            collectedEntries.push({
               name: item.filename.replace(/^Amazon領収書\//, ''),
               data: result
             });
@@ -454,10 +457,10 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
         for (let attempt = 1; attempt <= 2; attempt++) {
           if (isCancelled) break;
           try {
-            const result = await printTabToPdf(workerTab.id, item, zipOutput);
+            const result = await printTabToPdf(workerTab.id, item, collectInMemory);
             if (result) {
-              if (zipOutput && result instanceof Uint8Array) {
-                zipEntries.push({
+              if (collectInMemory && result instanceof Uint8Array) {
+                collectedEntries.push({
                   name: item.filename.replace(/^Amazon領収書\//, ''),
                   data: result
                 });
@@ -500,15 +503,24 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       csvInfo = buildFormattedCsv(completedItems, csvFormat, 'Amazon.co.jp');
     }
 
-    // ZIP出力（またはCSV単体出力）を先に完了させてから無料枠・取得済み履歴を記録する
-    if (zipOutput && zipEntries.length > 0) {
+    // 結合PDF / ZIP出力 / CSV出力を先に完了させてから無料枠・取得済み履歴を記録する
+    if (mergePdfOutput && collectedEntries.length > 0) {
+      notifyProgress(sourceTabId, items.length, items.length, 'PDFを1つのファイルに結合中...');
+      const mergedBytes = await mergePdfBuffers(collectedEntries);
+      const mergedDataUrl = `data:application/pdf;base64,${arrayBufferToBase64(mergedBytes.buffer)}`;
+      await downloadDataUrl(mergedDataUrl, `Amazon領収書/${today}_Amazon領収書まとめ.pdf`);
       if (csvInfo) {
-        zipEntries.push({
+        const csvDataUrl = `data:text/csv;charset=utf-8;base64,${encodeUtf8BomBase64(csvInfo.csvText)}`;
+        await downloadDataUrl(csvDataUrl, `Amazon領収書/${today}_Amazon領収書_${csvInfo.fileSuffix}.csv`);
+      }
+    } else if (zipOutput && collectedEntries.length > 0) {
+      if (csvInfo) {
+        collectedEntries.push({
           name: `${today}_Amazon領収書_${csvInfo.fileSuffix}.csv`,
           data: encodeUtf8BomBytes(csvInfo.csvText)
         });
       }
-      const zipBytes = buildZipArchive(zipEntries);
+      const zipBytes = buildZipArchive(collectedEntries);
       const zipDataUrl = `data:application/zip;base64,${arrayBufferToBase64(zipBytes.buffer)}`;
       await downloadDataUrl(zipDataUrl, `Amazon領収書/${today}_Amazon領収書まとめ.zip`);
     } else if (csvInfo) {
@@ -530,9 +542,11 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
         ? `中止しました (${successCount}/${items.length}件 保存済み)`
         : failedItems.length > 0
           ? `完了: ${successCount}/${items.length}件保存（失敗: ${failedItems.length}件）`
-          : zipOutput
-            ? `完了: ${successCount}件を1つのZIPにまとめました`
-            : `完了: ${successCount}/${items.length}件のPDFを保存しました`;
+          : mergePdfOutput
+            ? `完了: ${successCount}件を1つのPDFに結合しました`
+            : zipOutput
+              ? `完了: ${successCount}件を1つのZIPにまとめました`
+              : `完了: ${successCount}/${items.length}件のPDFを保存しました`;
 
     notifyProgress(sourceTabId, items.length, items.length, finalMsg, true, {
       historyCount,
