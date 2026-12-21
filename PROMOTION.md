@@ -53,5 +53,5 @@ https://chromewebstore.google.com/detail/olhecjhlhnjdpdbfieddmcckhnlkliia
 3. **セキュリティとプライバシー**
    - 注文データは一切外部サーバーへ送らず、ローカルブラウザ内だけで動く仕組み
 4. **料金と導入リンク**
-   - 月10件まで無料、たくさん使う方向けに月額490円 / 買い切り2,980円
+   - 月10件まで無料、たくさん使う方向けに月額299円 / 買い切り1,480円
    - Chrome Web Store へのリンク
