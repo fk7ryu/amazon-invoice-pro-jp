@@ -12,6 +12,7 @@
     filenameTemplate: '{date}_{price}_Amazon_{orderId}',
     preferInvoicePdf: true,
     outputMode: 'individual',
+    includeSummaryCover: true,
     zipOutput: false,
     skipDownloaded: false,
     exportCsv: true,
@@ -422,6 +423,11 @@
               <option value="zip">1つのZIPファイルにまとめて保存</option>
             </select>
 
+            <label id="amz-summary-cover-wrap" style="display:none; align-items:center; gap:6px; margin:0 0 6px 4px; font-size:11px; cursor:pointer; color:#334155;">
+              <input type="checkbox" id="amz-summary-cover" />
+              <span>1ページ目に表紙・合計サマリー表を追加</span>
+            </label>
+
             <label style="display:flex; align-items:center; gap:6px; margin-bottom:6px; font-size:11.5px; cursor:pointer;">
               <input type="checkbox" id="amz-skip-downloaded" />
               <span>取得済みの注文をスキップ (<span id="amz-history-count">${downloadedOrderIds.length}</span>件)</span>
@@ -506,6 +512,12 @@
     document.getElementById('amz-prefer-invoice').checked = settings.preferInvoicePdf;
     const resolvedOutputMode = settings.outputMode || (settings.zipOutput ? 'zip' : 'individual');
     document.getElementById('amz-output-mode').value = resolvedOutputMode;
+    document.getElementById('amz-summary-cover').checked = settings.includeSummaryCover !== false;
+    const toggleSummaryCoverOption = () => {
+      const wrap = document.getElementById('amz-summary-cover-wrap');
+      if (wrap) wrap.style.display = document.getElementById('amz-output-mode').value === 'merged_pdf' ? 'flex' : 'none';
+    };
+    toggleSummaryCoverOption();
     document.getElementById('amz-skip-downloaded').checked = settings.skipDownloaded;
     document.getElementById('amz-export-csv').checked = settings.exportCsv;
     document.getElementById('amz-csv-format').value = settings.csvFormat || 'standard';
@@ -526,6 +538,7 @@
         filenameTemplate: tplEl.value.trim() || DEFAULT_SETTINGS.filenameTemplate,
         preferInvoicePdf: document.getElementById('amz-prefer-invoice').checked,
         outputMode: document.getElementById('amz-output-mode').value,
+        includeSummaryCover: document.getElementById('amz-summary-cover').checked,
         zipOutput: document.getElementById('amz-output-mode').value === 'zip',
         skipDownloaded: document.getElementById('amz-skip-downloaded').checked,
         exportCsv: document.getElementById('amz-export-csv').checked,
@@ -545,6 +558,8 @@
       presetEl.value = matched ? tplEl.value.trim() : 'custom';
     });
 
+    document.getElementById('amz-output-mode').addEventListener('change', toggleSummaryCoverOption);
+
     [
       'amz-fetch-depth',
       'amz-date-from',
@@ -552,6 +567,7 @@
       'amz-filename-tpl',
       'amz-prefer-invoice',
       'amz-output-mode',
+      'amz-summary-cover',
       'amz-skip-downloaded',
       'amz-export-csv',
       'amz-csv-format'
@@ -1007,10 +1023,11 @@
     const outputMode = document.getElementById('amz-output-mode').value || 'individual';
     const zipOutput = outputMode === 'zip';
     const mergePdfOutput = outputMode === 'merged_pdf';
+    const includeSummaryCover = document.getElementById('amz-summary-cover').checked;
     try {
       chrome.runtime.sendMessage({
         action: 'START_DOWNLOAD',
-        payload: { items: targetItems, exportCsv, csvFormat, zipOutput, mergePdfOutput, outputMode }
+        payload: { items: targetItems, exportCsv, csvFormat, zipOutput, mergePdfOutput, includeSummaryCover, outputMode }
       });
     } catch (_) {
       setRunningState(false);

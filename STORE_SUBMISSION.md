@@ -1,4 +1,4 @@
-# Chrome Web Store 公開・審査申請ガイド（Amazon版 v1.4.0 最新版）
+# Chrome Web Store 公開・審査申請ガイド（Amazon版 v1.5.0 最新版）
 
 - **Chrome Web Store URL**: `https://chromewebstore.google.com/detail/olhecjhlhnjdpdbfieddmcckhnlkliia`
 - **公式サイト（LP）URL**: `https://fk7ryu.github.io/amazon-invoice-pro-jp/`
@@ -17,7 +17,7 @@
 ■ 領収書・適格請求書（インボイス）の一括保存（個別PDF / 1つの結合PDF / ZIP）
 ・指定したページ数や期間（開始日〜終了日）の注文をスキャンし、チェックした注文だけをまとめて保存します。
 ・適格請求書（インボイス）の原本PDFがある注文は、原本PDFを優先して取得します。
-・保存形式は「個別PDF」「1つのPDFファイルに結合して保存（税理士提出・経費精算・まとめて印刷に最適）」「1つのZIPファイルにまとめて保存」の3種類から選べます。
+・保存形式は「個別PDF」「1つのPDFファイルに結合して保存（1ページ目に対象期間・合計金額・明細一覧の表紙サマリー表を自動追加可能）」「1つのZIPファイルにまとめて保存」の3種類から選べます。
 
 ■ 会計ソフト別CSVの同時出力（Proプラン）
 ・標準一覧（Excel確認用）に加え、「freee会計」「マネーフォワード クラウド会計」「弥生会計」のインポート形式に合わせたUTF-8（BOM付き）CSVを出力します。Windows / MacのExcelでも文字化けせずそのまま開けます。
