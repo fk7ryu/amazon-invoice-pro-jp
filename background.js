@@ -626,7 +626,8 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       if (includeSummaryCover && rawMergedBytes && completedItems.length > 0) {
         try {
           notifyProgress(sourceTabId, items.length, items.length, '表紙・合計サマリーページを作成中...');
-          await ensureWorkerTab(false);
+          // 直前の印刷ページやCSP・PDFビューア状態の影響を受けないよう真っ新な about:blank タブで生成
+          await ensureWorkerTab(true);
           const unmergedOrderIds = unmergedEntries.map((u) => u.orderId).filter(Boolean);
           const coverHtml = buildSummaryCoverHtml({
             items: completedItems,
