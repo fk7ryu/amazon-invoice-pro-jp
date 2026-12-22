@@ -540,6 +540,13 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       if (item.isDirectPdf) {
         try {
           const result = await downloadDirectPdf(item.url, item.filename, collectInMemory);
+          // 結合PDFモード時に原本PDFが編集保護（暗号化）等で結合不可なら、個別保存せず印刷生成PDFへ切り替えて1本にまとめる
+          if (mergePdfOutput && result instanceof Uint8Array) {
+            const mergeable = await canMergePdfBytes(result);
+            if (!mergeable) {
+              throw new Error('原本PDFが保護付きのため印刷ページPDFへ切り替えて結合します');
+            }
+          }
           if (collectInMemory && result instanceof Uint8Array) {
             collectedEntries.push({
               orderId: item.orderId,

@@ -16,6 +16,20 @@ function hasPdfHeader(bytes) {
   );
 }
 
+// 単一PDFが暗号化なしで結合可能か事前判定（保護付きPDFなら印刷生成PDFへ切り替えるため）
+async function canMergePdfBytes(bytes) {
+  if (!self.PDFLib || !self.PDFLib.PDFDocument || !hasPdfHeader(bytes)) {
+    return false;
+  }
+  try {
+    const doc = await self.PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+    if (doc.isEncrypted) return false;
+    return doc.getPageIndices().length > 0;
+  } catch (_) {
+    return false;
+  }
+}
+
 async function mergePdfBuffers(entries) {
   if (!self.PDFLib || !self.PDFLib.PDFDocument) {
     throw new Error('PDF結合ライブラリ(PDFLib)が読み込まれていません');
