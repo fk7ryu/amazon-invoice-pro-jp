@@ -147,8 +147,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === 'START_DOWNLOAD') {
-    if (isRunning) return;
     const sourceTabId = sender.tab ? sender.tab.id : null;
+    if (isRunning) {
+      notifyProgress(
+        sourceTabId,
+        0,
+        0,
+        '別のタブでPDF保存を実行中です。完了または中止後にお試しください。',
+        true
+      );
+      return;
+    }
     const { items, exportCsv, csvFormat, zipOutput, mergePdfOutput, includeSummaryCover } = message.payload;
     processPdfQueue(items, exportCsv, sourceTabId, {
       csvFormat: csvFormat || 'standard',
