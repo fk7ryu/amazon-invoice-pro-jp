@@ -13,6 +13,8 @@ chrome.runtime.onInstalled.addListener((details) => {
 
 let isCancelled = false;
 let isRunning = false;
+let activeProgressTabId = null;
+let lastRunStatus = null;
 
 const isExtPayConfigured = () =>
   EXTPAY_EXTENSION_ID && EXTPAY_EXTENSION_ID !== 'YOUR_EXTENSIONPAY_ID';
@@ -146,6 +148,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.action === 'GET_RUN_STATUS') {
+    if (isRunning && sender.tab && sender.tab.id) {
+      activeProgressTabId = sender.tab.id;
+    }
+    sendResponse({ isRunning, status: lastRunStatus });
+    return false;
+  }
+
   if (message.action === 'START_DOWNLOAD') {
     const sourceTabId = sender.tab ? sender.tab.id : null;
     if (isRunning) {
@@ -154,7 +164,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         0,
         0,
         '別のタブでPDF保存を実行中です。完了または中止後にお試しください。',
-        true
+        true,
+        { __onlyThisTab: true }
       );
       return;
     }
@@ -170,16 +181,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
-// content.js へ進捗を通知
+// content.js へ進捗を通知（処理中にF5リロードしたタブにも自動で引き継ぐ）
 function notifyProgress(tabId, current, total, statusText, done = false, extra = {}) {
-  if (!tabId) return;
-  chrome.tabs.sendMessage(tabId, {
+  const { __onlyThisTab, ...payloadExtra } = extra || {};
+  if (!__onlyThisTab) {
+    lastRunStatus = done ? null : { current, total, statusText };
+  }
+  const targetTabId = __onlyThisTab ? tabId : (activeProgressTabId || tabId);
+  if (!targetTabId) return;
+  chrome.tabs.sendMessage(targetTabId, {
     action: 'PROGRESS_UPDATE',
     current,
     total,
     statusText,
     done,
-    ...extra
+    ...payloadExtra
   }).catch(() => {
     // タブが閉じられている場合などは無視
   });
@@ -444,6 +460,8 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
 
   isRunning = true;
   isCancelled = false;
+  activeProgressTabId = sourceTabId;
+  lastRunStatus = { current: 0, total: rawItems.length, statusText: 'PDF保存を開始しています...' };
 
   let workerTab = null;
   let debuggerAttached = false;
@@ -774,5 +792,7 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       } catch (_) {}
     }
     isRunning = false;
+    activeProgressTabId = null;
+    lastRunStatus = null;
   }
 }
