@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Amazon領収書一括ダウンローダー",
-  "version": "1.5.5",
+  "version": "1.5.6",
   "description": "Amazon.co.jpの注文履歴から領収書・適格請求書を個別PDF・表紙付き結合PDF・ZIP保存＆会計CSV出力します",
   "icons": {
     "16": "icons/icon16.png",
