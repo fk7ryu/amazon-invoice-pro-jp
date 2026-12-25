@@ -1034,6 +1034,19 @@
     const currentPreferInvoice = document.getElementById('amz-prefer-invoice').checked;
     targetItems = targetItems.map((it) => applyCurrentItemSettings(it, currentPreferInvoice, currentTemplate));
 
+    const outputMode = document.getElementById('amz-output-mode').value || 'individual';
+    const zipOutput = outputMode === 'zip';
+    const mergePdfOutput = outputMode === 'merged_pdf';
+    if ((zipOutput || mergePdfOutput) && targetItems.length >= 100) {
+      const modeLabel = mergePdfOutput ? '1つの結合PDF' : '1つのZIP';
+      const proceedLarge = confirm(
+        `${targetItems.length}件の領収書が選択されています。\n` +
+        `件数が多いため、PCの環境によっては「${modeLabel}」の作成に時間がかかったり重くなる場合があります（月別・四半期別に分けるのがおすすめです）。\n\n` +
+        `このまま実行しますか？`
+      );
+      if (!proceedLarge) return;
+    }
+
     lastFailedItems = [];
     document.getElementById('amz-retry-btn').style.display = 'none';
     isCancelled = false;
@@ -1042,9 +1055,6 @@
 
     const exportCsv = license.isPaid && document.getElementById('amz-export-csv').checked;
     const csvFormat = document.getElementById('amz-csv-format').value || 'standard';
-    const outputMode = document.getElementById('amz-output-mode').value || 'individual';
-    const zipOutput = outputMode === 'zip';
-    const mergePdfOutput = outputMode === 'merged_pdf';
     const includeSummaryCover = document.getElementById('amz-summary-cover').checked;
     try {
       chrome.runtime.sendMessage({
